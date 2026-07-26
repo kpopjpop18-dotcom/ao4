@@ -1,0 +1,159 @@
+import { createFileRoute, redirect } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { listCards, uploadCards, deleteCard, toggleCardActive, me } from "@/lib/aos.functions";
+import { useRef, useState } from "react";
+import { toast } from "sonner";
+import { Upload, Trash2 } from "lucide-react";
+
+export const Route = createFileRoute("/_authenticated/admin")({
+  head: () => ({
+    meta: [
+      { title: "Admin — Archive of Stars" },
+      { name: "description", content: "Manage the shared photocard library." },
+      { property: "og:title", content: "Admin — Archive of Stars" },
+      { property: "og:description", content: "Manage the shared photocard library." },
+    ],
+  }),
+  component: AdminPage,
+});
+
+type Pending = { name: string; rarity: "common" | "rare" | "ultra" | "impossible"; base64: string; ext: string; preview: string };
+
+async function fileToBase64(file: File): Promise<{ base64: string; ext: string }> {
+  const buf = await file.arrayBuffer();
+  let bin = "";
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  const ext = (file.name.split(".").pop() ?? "jpg").toLowerCase();
+  return { base64: btoa(bin), ext: ext === "jpeg" ? "jpg" : ext };
+}
+
+const RARITIES = ["common", "rare", "ultra", "impossible"] as const;
+const rarityBg: Record<string, string> = {
+  common: "bg-[var(--rarity-common)]",
+  rare: "bg-[var(--rarity-rare)]",
+  ultra: "bg-[var(--rarity-ultra)]",
+  impossible: "bg-[var(--rarity-impossible)]",
+};
+
+function AdminPage() {
+  const qc = useQueryClient();
+  const meFn = useServerFn(me);
+  const listFn = useServerFn(listCards);
+  const uploadFn = useServerFn(uploadCards);
+  const delFn = useServerFn(deleteCard);
+  const toggleFn = useServerFn(toggleCardActive);
+
+  const { data: meData, isLoading: meLoading } = useQuery({ queryKey: ["me"], queryFn: () => meFn() });
+  const { data: cards } = useQuery({ queryKey: ["cards"], queryFn: () => listFn() });
+
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  async function onFiles(files: FileList | null) {
+    if (!files) return;
+    const arr = Array.from(files).slice(0, 24 - pending.length);
+    const items: Pending[] = [];
+    for (const f of arr) {
+      if (!f.type.startsWith("image/")) continue;
+      const { base64, ext } = await fileToBase64(f);
+      items.push({
+        name: f.name.replace(/\.[^.]+$/, "").slice(0, 60),
+        rarity: "common",
+        base64, ext,
+        preview: `data:${f.type};base64,${base64}`,
+      });
+    }
+    setPending((p) => [...p, ...items]);
+  }
+
+  const uploadMut = useMutation({
+    mutationFn: async () => uploadFn({ data: { items: pending.map(({ preview: _p, ...rest }) => rest) } }),
+    onSuccess: (r: any) => {
+      toast.success(`Uploaded ${r.inserted} card${r.inserted === 1 ? "" : "s"}`);
+      setPending([]);
+      qc.invalidateQueries({ queryKey: ["cards"] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Upload failed"),
+    onSettled: () => setBusy(false),
+  });
+
+  const delMut = useMutation({
+    mutationFn: async (id: string) => delFn({ data: { id } }),
+    onSuccess: () => { toast.success("Deleted"); qc.invalidateQueries({ queryKey: ["cards"] }); },
+  });
+  const toggleMut = useMutation({
+    mutationFn: async ({ id, active }: { id: string; active: boolean }) => toggleFn({ data: { id, active } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["cards"] }),
+  });
+
+  if (meLoading) return null;
+  if (!meData?.isAdmin) {
+    return <div className="py-10 text-center text-sm text-muted-foreground">You're not an admin.</div>;
+  }
+
+  return (
+    <div className="space-y-6 py-4">
+      <div>
+        <h1 className="text-2xl font-bold">Shared photocard library</h1>
+        <p className="text-sm text-muted-foreground">Upload photocards here. Every user pulls from this library.</p>
+      </div>
+
+      <div className="rounded-2xl border bg-card p-4">
+        <input ref={inputRef} type="file" accept="image/*" multiple hidden onChange={(e) => onFiles(e.target.files)} />
+        <button onClick={() => inputRef.current?.click()}
+          className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border py-6 text-sm">
+          <Upload className="h-4 w-4" /> Choose photocard images (up to 24 at a time)
+        </button>
+
+        {pending.length > 0 && (
+          <div className="mt-4 space-y-2">
+            {pending.map((p, i) => (
+              <div key={i} className="flex items-center gap-3 rounded-xl border bg-background p-2">
+                <img src={p.preview} className="h-16 w-12 rounded-md object-cover" alt="" />
+                <input value={p.name} onChange={(e) => setPending((prev) => prev.map((x, j) => j === i ? { ...x, name: e.target.value } : x))}
+                  placeholder="Name" className="flex-1 rounded-md border bg-background px-2 py-1 text-sm" />
+                <select value={p.rarity} onChange={(e) => setPending((prev) => prev.map((x, j) => j === i ? { ...x, rarity: e.target.value as any } : x))}
+                  className="rounded-md border bg-background px-2 py-1 text-sm">
+                  {RARITIES.map((r) => <option key={r} value={r}>{r}</option>)}
+                </select>
+                <button onClick={() => setPending((prev) => prev.filter((_, j) => j !== i))} className="text-muted-foreground hover:text-destructive">
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+            <button onClick={() => { setBusy(true); uploadMut.mutate(); }} disabled={busy}
+              className="w-full rounded-xl bg-primary py-3 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+              {busy ? "Uploading…" : `Upload ${pending.length} card${pending.length === 1 ? "" : "s"}`}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <h2 className="mb-2 text-sm font-semibold">Library ({cards?.length ?? 0})</h2>
+        <div className="grid grid-cols-3 gap-3">
+          {(cards ?? []).map((c: any) => (
+            <div key={c.id} className={`overflow-hidden rounded-xl border bg-card ${c.active ? "" : "opacity-40"}`}>
+              {c.signed_url ? <img src={c.signed_url} className="aspect-[3/4] w-full object-cover" alt="" /> : <div className="aspect-[3/4] bg-muted" />}
+              <div className="p-2 text-xs">
+                <div className="truncate font-semibold">{c.name}</div>
+                <div className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] uppercase ${rarityBg[c.rarity]}`}>{c.rarity}</div>
+              </div>
+              <div className="flex border-t">
+                <button onClick={() => toggleMut.mutate({ id: c.id, active: !c.active })} className="flex-1 py-1.5 text-xs hover:bg-accent">
+                  {c.active ? "Disable" : "Enable"}
+                </button>
+                <button onClick={() => { if (confirm("Delete this card?")) delMut.mutate(c.id); }} className="flex-1 border-l py-1.5 text-xs text-destructive hover:bg-destructive/10">
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,124 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { pullCard, dailyCheckIn, listCards, me } from "@/lib/aos.functions";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Sparkles, Gift } from "lucide-react";
+
+export const Route = createFileRoute("/_authenticated/home")({
+  head: () => ({
+    meta: [
+      { title: "Spin — Archive of Stars" },
+      { name: "description", content: "Spin the wheel to pull a photocard from the shared library." },
+      { property: "og:title", content: "Spin — Archive of Stars" },
+      { property: "og:description", content: "Spin the wheel to pull a photocard from the shared library." },
+    ],
+  }),
+  component: HomePage,
+});
+
+const rarityColor: Record<string, string> = {
+  common: "bg-[var(--rarity-common)]",
+  rare: "bg-[var(--rarity-rare)]",
+  ultra: "bg-[var(--rarity-ultra)]",
+  impossible: "bg-[var(--rarity-impossible)]",
+};
+
+function HomePage() {
+  const qc = useQueryClient();
+  const pullFn = useServerFn(pullCard);
+  const checkFn = useServerFn(dailyCheckIn);
+  const listFn = useServerFn(listCards);
+  const meFn = useServerFn(me);
+
+  const { data: cards } = useQuery({ queryKey: ["cards"], queryFn: () => listFn() });
+  const { data: meData } = useQuery({ queryKey: ["me"], queryFn: () => meFn() });
+
+  const [spinning, setSpinning] = useState(false);
+  const [reveal, setReveal] = useState<any>(null);
+
+  const pullMut = useMutation({
+    mutationFn: async () => pullFn(),
+    onSuccess: (res: any) => {
+      if (res?.error === "cooldown") {
+        toast.error(`Cooldown: ${Math.ceil(res.secondsLeft / 60)} min left`);
+        setSpinning(false); return;
+      }
+      if (res?.error === "empty") {
+        toast.error("Library is empty — ask the admin to upload cards");
+        setSpinning(false); return;
+      }
+      setTimeout(() => {
+        setReveal(res);
+        setSpinning(false);
+        qc.invalidateQueries({ queryKey: ["me"] });
+        qc.invalidateQueries({ queryKey: ["ownedCards"] });
+      }, 1600);
+    },
+    onError: (e: any) => { toast.error(e?.message ?? "Pull failed"); setSpinning(false); },
+  });
+
+  const checkInMut = useMutation({
+    mutationFn: async () => checkFn(),
+    onSuccess: (res: any) => {
+      if (res?.alreadyDone) toast("Already checked in today", { description: `Streak: ${res.streak}` });
+      else toast.success(`+1 🐣  Streak: ${res.streak}`);
+      qc.invalidateQueries({ queryKey: ["me"] });
+    },
+  });
+
+  function spin() {
+    if (spinning) return;
+    setSpinning(true);
+    setReveal(null);
+    pullMut.mutate();
+  }
+
+  const activeCards = (cards ?? []).filter((c: any) => c.active);
+  const canPull = (meData?.profile?.chickens ?? 0) > 0 || !meData?.profile?.last_spin || (Date.now() - new Date(meData.profile.last_spin).getTime()) > 2 * 60 * 60 * 1000;
+
+  return (
+    <div className="flex flex-col items-center gap-6 py-4">
+      <h1 className="text-2xl font-bold">Spin for a photocard</h1>
+
+      <div className="relative h-64 w-64">
+        <div className={`absolute inset-0 rounded-full border-8 border-primary/30 ${spinning ? "aos-spin" : ""}`}
+          style={{ background: "conic-gradient(from 0deg, var(--rarity-common), var(--rarity-rare), var(--rarity-ultra), var(--rarity-impossible), var(--rarity-common))" }} />
+        <div className="absolute inset-6 flex items-center justify-center rounded-full bg-card shadow-inner">
+          <Sparkles className="h-12 w-12 text-primary" />
+        </div>
+      </div>
+
+      <button onClick={spin} disabled={spinning || !canPull || activeCards.length === 0}
+        className="rounded-2xl bg-primary px-8 py-3 text-lg font-bold text-primary-foreground shadow-lg disabled:opacity-50">
+        {spinning ? "Spinning…" : canPull ? "Spin!" : "On cooldown"}
+      </button>
+
+      <button onClick={() => checkInMut.mutate()} className="inline-flex items-center gap-2 rounded-xl border bg-card px-4 py-2 text-sm">
+        <Gift className="h-4 w-4" /> Daily check-in
+      </button>
+
+      <p className="text-xs text-muted-foreground">
+        {activeCards.length} card{activeCards.length === 1 ? "" : "s"} in the shared library
+      </p>
+
+      {reveal?.card && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6 backdrop-blur" onClick={() => setReveal(null)}>
+          <div className="aos-reveal max-w-xs rounded-3xl bg-card p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className={`inline-block rounded-full px-3 py-1 text-xs font-bold uppercase ${rarityColor[reveal.card.rarity] ?? ""}`}>
+              {reveal.card.rarity} {reveal.isDupe && "· dupe"}
+            </div>
+            {reveal.card.signed_url ? (
+              <img src={reveal.card.signed_url} alt={reveal.card.name} className="my-3 aspect-[3/4] w-full rounded-2xl object-cover" />
+            ) : (
+              <div className="my-3 aspect-[3/4] w-full rounded-2xl bg-muted" />
+            )}
+            <div className="text-center font-semibold">{reveal.card.name || "Photocard"}</div>
+            <button onClick={() => setReveal(null)} className="mt-3 w-full rounded-xl bg-primary py-2 text-sm font-semibold text-primary-foreground">Sweet!</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

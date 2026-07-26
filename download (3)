@@ -1,0 +1,48 @@
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { supabase } from "@/integrations/supabase/client";
+import { useMutation } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { dailyCheckIn } from "@/lib/aos.functions";
+import { toast } from "sonner";
+
+export const Route = createFileRoute("/_authenticated/settings")({
+  head: () => ({
+    meta: [
+      { title: "Settings — Archive of Stars" },
+      { name: "description", content: "Account settings and daily check-in." },
+      { property: "og:title", content: "Settings — Archive of Stars" },
+      { property: "og:description", content: "Account settings and daily check-in." },
+    ],
+  }),
+  component: SettingsPage,
+});
+
+function SettingsPage() {
+  const navigate = useNavigate();
+  const checkFn = useServerFn(dailyCheckIn);
+  const checkIn = useMutation({
+    mutationFn: () => checkFn(),
+    onSuccess: (res: any) => {
+      if (res?.alreadyDone) toast("Already checked in today");
+      else toast.success(`+1 🐣  Streak: ${res.streak}`);
+    },
+  });
+
+  async function signOut() {
+    await supabase.auth.signOut();
+    navigate({ to: "/auth" });
+  }
+
+  return (
+    <div className="space-y-4 py-4">
+      <h1 className="text-2xl font-bold">Settings</h1>
+      <button onClick={() => checkIn.mutate()} className="w-full rounded-xl border bg-card p-4 text-left">
+        <div className="font-semibold">Daily check-in</div>
+        <div className="text-sm text-muted-foreground">Get a chicken every day to spin the wheel.</div>
+      </button>
+      <button onClick={signOut} className="w-full rounded-xl border bg-card p-4 text-left text-destructive">
+        Sign out
+      </button>
+    </div>
+  );
+}

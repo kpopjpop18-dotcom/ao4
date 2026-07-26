@@ -1,0 +1,43 @@
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { Sparkles } from "lucide-react";
+
+export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title: "Archive of Stars — Photocard Gacha" },
+      { name: "description", content: "Spin the wheel and collect photocards from a shared library. Sign in to start." },
+      { property: "og:title", content: "Archive of Stars" },
+      { property: "og:description", content: "Spin the wheel and collect photocards from a shared library." },
+    ],
+  }),
+  component: Landing,
+});
+
+function Landing() {
+  const navigate = useNavigate();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!mounted) return;
+      if (data.session) navigate({ to: "/home" });
+      else setReady(true);
+    });
+    return () => { mounted = false; };
+  }, [navigate]);
+
+  if (!ready) return <div className="min-h-screen" />;
+  return (
+    <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-6 px-6 text-center">
+      <h1 className="text-5xl font-bold tracking-tight">
+        <span className="inline-flex items-center gap-2"><Sparkles className="h-10 w-10 text-primary" /> Archive of Stars</span>
+      </h1>
+      <p className="text-muted-foreground">Spin the wheel. Collect photocards. Every card comes from a shared library.</p>
+      <button onClick={() => navigate({ to: "/auth" })} className="rounded-2xl bg-primary px-8 py-3 text-lg font-semibold text-primary-foreground shadow-lg hover:opacity-90">
+        Enter
+      </button>
+    </main>
+  );
+}

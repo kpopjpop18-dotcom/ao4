@@ -1,0 +1,107 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { me, updateProfile, myOwnedCards } from "@/lib/aos.functions";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+
+export const Route = createFileRoute("/_authenticated/profile")({
+  head: () => ({
+    meta: [
+      { title: "Profile — Archive of Stars" },
+      { name: "description", content: "Customize your profile and wall of favorites." },
+      { property: "og:title", content: "Profile — Archive of Stars" },
+      { property: "og:description", content: "Customize your profile and wall of favorites." },
+    ],
+  }),
+  component: ProfilePage,
+});
+
+function ProfilePage() {
+  const qc = useQueryClient();
+  const meFn = useServerFn(me);
+  const ownedFn = useServerFn(myOwnedCards);
+  const updateFn = useServerFn(updateProfile);
+  const { data: meData } = useQuery({ queryKey: ["me"], queryFn: () => meFn() });
+  const { data: owned } = useQuery({ queryKey: ["ownedCards"], queryFn: () => ownedFn() });
+
+  const [username, setUsername] = useState("");
+  const [favGroup, setFavGroup] = useState("");
+  const [favMember, setFavMember] = useState("");
+  const [spotify, setSpotify] = useState("");
+  const [wall, setWall] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (meData?.profile) {
+      setUsername(meData.profile.username ?? "");
+      setFavGroup(meData.profile.fav_group ?? "");
+      setFavMember(meData.profile.fav_member ?? "");
+      setSpotify(meData.profile.spotify ?? "");
+      setWall(Array.isArray(meData.profile.wall) ? (meData.profile.wall as unknown as string[]).filter((x) => typeof x === "string") : []);
+    }
+  }, [meData]);
+
+  const save = useMutation({
+    mutationFn: async () => updateFn({ data: { username, fav_group: favGroup || null, fav_member: favMember || null, spotify: spotify || null, wall } }),
+    onSuccess: () => { toast.success("Profile saved"); qc.invalidateQueries({ queryKey: ["me"] }); },
+    onError: (e: any) => toast.error(e?.message ?? "Failed"),
+  });
+
+  function toggleWall(cardId: string) {
+    setWall((prev) => {
+      if (prev.includes(cardId)) return prev.filter((x) => x !== cardId);
+      if (prev.length >= 5) { toast.error("Wall holds 5 cards max"); return prev; }
+      return [...prev, cardId];
+    });
+  }
+
+  return (
+    <div className="space-y-6 py-4">
+      <h1 className="text-2xl font-bold">Profile</h1>
+
+      <div className="space-y-3 rounded-2xl border bg-card p-4">
+        <label className="block text-sm">
+          <span className="text-muted-foreground">Username</span>
+          <input value={username} onChange={(e) => setUsername(e.target.value)} maxLength={40}
+            className="mt-1 w-full rounded-lg border bg-background px-3 py-2" />
+        </label>
+        <label className="block text-sm">
+          <span className="text-muted-foreground">Fav group</span>
+          <input value={favGroup} onChange={(e) => setFavGroup(e.target.value)} maxLength={60}
+            className="mt-1 w-full rounded-lg border bg-background px-3 py-2" />
+        </label>
+        <label className="block text-sm">
+          <span className="text-muted-foreground">Fav member</span>
+          <input value={favMember} onChange={(e) => setFavMember(e.target.value)} maxLength={60}
+            className="mt-1 w-full rounded-lg border bg-background px-3 py-2" />
+        </label>
+        <label className="block text-sm">
+          <span className="text-muted-foreground">Spotify link</span>
+          <input value={spotify} onChange={(e) => setSpotify(e.target.value)} maxLength={200}
+            className="mt-1 w-full rounded-lg border bg-background px-3 py-2" />
+        </label>
+      </div>
+
+      <div>
+        <h2 className="mb-2 text-sm font-semibold">Wall — pick up to 5</h2>
+        <div className="grid grid-cols-4 gap-2">
+          {(owned ?? []).map((o: any) => {
+            const on = wall.includes(o.card_id);
+            return (
+              <button key={o.id} onClick={() => toggleWall(o.card_id)}
+                className={`relative aspect-[3/4] overflow-hidden rounded-lg ring-2 ${on ? "ring-primary" : "ring-transparent"}`}>
+                {o.card?.signed_url && <img src={o.card.signed_url} className="h-full w-full object-cover" alt="" />}
+                {on && <span className="absolute inset-x-0 bottom-0 bg-primary py-0.5 text-center text-[10px] font-bold text-primary-foreground">WALL</span>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <button onClick={() => save.mutate()} disabled={save.isPending}
+        className="w-full rounded-xl bg-primary py-3 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+        {save.isPending ? "Saving…" : "Save profile"}
+      </button>
+    </div>
+  );
+}
